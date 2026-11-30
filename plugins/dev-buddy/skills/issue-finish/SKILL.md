@@ -13,6 +13,18 @@ effort: medium
 
 若 `$ARGUMENTS` 是空的，請使用者提供 issue 編號，然後停止。
 
+## 省 token 原則
+
+每次工具呼叫都要重讀整份上下文，所以呼叫次數、讀進來的內容與返工次數決定用量。全程遵守：
+
+- **合併呼叫**：彼此獨立的讀檔、搜尋與唯讀指令，放在同一則訊息平行送出。唯讀的 `git`、`gh` 查詢可以用 `&&` 串在同一次執行。
+- **子代理**：預設不派。先自己用 Grep、Glob 找，2～3 次搜尋能回答就不派。必須派時：限定 repo 與關鍵字，指定較便宜的模型（盤點、搜尋用 `haiku` 或 `sonnet`），要求只回結論表格（`檔案:行號` 加一句說明）。等待期間不重複探索子代理負責的範圍。
+- **讀檔**：大檔先用 Grep 定位，再用 offset、limit 只讀需要的段落。
+- **指令輸出**：測試用精簡 reporter，例如 vitest `--reporter=dot`、Playwright `--reporter=line`。build、E2E 的長輸出用 `tail` 或 `Select-String` 只留錯誤與摘要。
+- **截圖**：AI 不逐張讀截圖。截圖交給使用者看，用傳檔工具或列出路徑。瀏覽器檢查優先讀頁面文字或用 JS 檢查 DOM；必要的截圖縮小（`scale: 0.5`），只看 1 張代表性的。
+- **改檔**：一律用編輯或寫檔工具，不用 shell 腳本改寫檔案內容。腳本容易弄壞換行與編碼，造成返工。
+- **輸出**：中間階段只講 1～3 句結論。驗收核對表只在最後的報告出現一次。
+
 ## 開始前：確認 repo
 
 1. 執行 `git rev-parse --show-toplevel`。
@@ -25,26 +37,27 @@ effort: medium
 ### 一、整理範圍
 
 1. 確認目前不在預設分支（`main` 或 `master`）。若在預設分支，回報並停止。
-2. 執行 `gh issue view $ARGUMENTS --comments`，取得驗收條件。內容與留言都要看；留言中若有 issue-start 附加的驗收條件，以最新一則為準。
-3. 執行 `git status` 與 `git diff <預設分支>...HEAD`，加上未 commit 的改動，整理這次所有變更。
+2. 執行 `gh issue view $ARGUMENTS --json title,body,comments`，取得驗收條件。內容與留言都要看；留言中若有 issue-start 附加的驗收條件，以最新一則為準。
+3. 執行 `git status` 與 `git diff --stat <預設分支>...HEAD`，加上未 commit 的改動，整理這次所有變更。完整 diff 只在步驟 8 審查時，針對需要的檔案讀取。
+	- 步驟 2、3 的指令彼此獨立，同一則訊息平行送出。
 
 ### 二、驗證
 
-以下的「受影響的測試」指：這次新增或修改的測試檔，加上直接測試被修改模組的既有測試檔。
+以下的「受影響的測試」指：這次新增或修改的測試檔，加上直接或間接引用被修改模組的既有測試檔。vitest 用 `npx vitest related <改動檔...> --run`，jest 用 `npx jest --findRelatedTests <改動檔...>`，其他工具搜尋引用被修改模組的測試檔。
 
 4. 判斷要不要重跑測試：
-	1. 在 repo 根目錄執行下列指令，取得目前的工作區指紋（與 issue-start 用同一個指令）：
+	1. 在 repo 根目錄執行下列指令，取得目前的工作區指紋（與 issue-start 用同一個指令，排除 `.claude/`）：
 		```bash
-		tmp="$(mktemp)" && cp "$(git rev-parse --git-path index)" "$tmp" && GIT_INDEX_FILE="$tmp" git add -A && GIT_INDEX_FILE="$tmp" git write-tree; rm -f "$tmp"
+		tmp="$(mktemp)" && cp "$(git rev-parse --git-path index)" "$tmp" && GIT_INDEX_FILE="$tmp" git add -A -- . ':(exclude).claude' && GIT_INDEX_FILE="$tmp" git write-tree; rm -f "$tmp"
 		```
 		若終端機是 PowerShell（例如 Windows 上的 Antigravity），改用下列等效指令，結果相同：
 		```powershell
-		$tmp = New-TemporaryFile; Copy-Item (git rev-parse --git-path index) $tmp -Force; $env:GIT_INDEX_FILE = $tmp.FullName; git add -A; git write-tree; Remove-Item Env:GIT_INDEX_FILE; Remove-Item $tmp
+		$tmp = New-TemporaryFile; Copy-Item (git rev-parse --git-path index) $tmp -Force; $env:GIT_INDEX_FILE = $tmp.FullName; git add -A -- . ':(exclude).claude'; git write-tree; Remove-Item Env:GIT_INDEX_FILE; Remove-Item $tmp
 		```
 	2. 讀驗證紀錄檔 `$(git rev-parse --git-dir)/dev-buddy/issue-<編號>.md`。`<編號>` 只取數字。
 	3. 若指紋與紀錄相同：程式碼在 issue-start 驗證後沒有變動。
 		- 不重跑單元測試與完整檢查，直接沿用紀錄中的結果。紀錄中標為「pre-push」的項目，交給步驟 12 的 push 執行。
-		- 不重跑 E2E。只有紀錄中的截圖檔已不存在時（例如中間跑過其他 Playwright 測試，輸出資料夾被清空），才重跑紀錄中的 spec。
+		- 不重跑 E2E。截圖使用紀錄中 `dev-buddy/issue-<編號>/` 的檔案。只有該資料夾的截圖已不存在時，才重跑紀錄中的 spec，並把新截圖複製到同一個資料夾。
 	4. 若指紋不同，或沒有紀錄檔：
 		- 跑受影響的測試，以及這次新增或修改的 E2E spec。
 		- 完整檢查（typecheck、lint、全部單元測試、build）：先確認 pre-push hook 是否真的啟用。
@@ -55,10 +68,10 @@ effort: medium
 	- 若有測試失敗：列出失敗的測試與錯誤訊息，停止，請使用者決定要先修還是調整。
 	- 禁止為了讓測試通過而放寬斷言、刪除測試、加上 `skip` 或 `only`。
 5. 畫面驗收（純後端改動跳過這一步）：
-	- 驗證方式為 `E2E` 的條件：使用 E2E 產生的截圖（檔名 `ac<條件序號>-<英文簡述>.png`）當證據，把截圖給使用者看，不另外開瀏覽器。
+	- 驗證方式為 `E2E` 的條件：使用 E2E 產生的截圖（檔名 `ac<條件序號>-<英文簡述>.png`）當證據，不另外開瀏覽器。用傳檔工具把截圖給使用者看，AI 不讀進上下文；E2E 的斷言已證明行為正確。
 	- 只在以下情況用瀏覽器驗收：條件標為 `人工` 且能在畫面上操作，或條件影響畫面但沒有 E2E 截圖。步驟如下：
 		1. 啟動 dev server。優先使用 Claude 內建瀏覽器：用 `.claude/launch.json` 的設定啟動，沒有設定就依 `package.json` 建立一份。若內建瀏覽器不可用，改用 Claude in Chrome；兩者都不可用時，跳過這一步並在報告註明。在 Antigravity 中，改用 Antigravity 自己的瀏覽器工具；沒有瀏覽器工具時，跳過這一步並在報告註明。
-		2. 依這些條件逐條操作畫面，每條截 1 張圖給使用者看。
+		2. 依這些條件逐條操作畫面。先用頁面文字、無障礙樹或 JS 檢查 DOM 判斷結果，每條只截 1 張圖給使用者看（`scale: 0.5`）。
 		3. 檢查 console 錯誤與失敗的網路請求（4xx、5xx）。
 		4. 需要登入時，只能使用專案 seed、fixture 或範例設定檔裡的測試帳號，或請使用者在瀏覽器面板中自行登入。不得使用或詢問使用者的真實密碼。
 		5. 驗收完畢後停止 dev server。
@@ -92,8 +105,9 @@ effort: medium
 	- 標題：與 commit 摘要相同。若沒有新 commit，用這次改動的摘要，格式相同。
 	- 內容：改動摘要、驗收條件核對清單（含每條的證據）、測試結果、畫面驗收結果、需要人工確認的項目，最後一行寫 `Closes #$ARGUMENTS`。issue 在另一個 repo 時寫 `Closes <owner>/<repo>#$ARGUMENTS`。
 	- 測試結果要寫出每項的來源：沿用 issue-start 的結果（程式碼未變動）、本次重跑，或交給 pre-push hook。
-11. 把「要 stage 的檔案、commit message、PR 標題與內容」一次給使用者看，等使用者確認。確認前不得 commit 或 push。
-12. 使用者確認後，每個指令單獨執行，禁止用 `&&`、`;` 或換行把多個 git 指令串在同一次執行：
+	- 用寫檔工具把 PR 內容直接寫到 `$(git rev-parse --git-dir)/dev-buddy/pr-<編號>.md`（資料夾不存在就先建立）。不要先在對話中貼一次完整內容再寫檔。
+11. 一次給使用者看：要 stage 的檔案、commit message、PR 標題、PR 內容檔的路徑，以及 PR 內容的 3 行重點。不在對話中重貼完整 PR 內容。等使用者確認，確認前不得 commit 或 push。若使用者要修改 PR 內容，直接編輯該檔案。
+12. 使用者確認後，依序執行下列步驟。`git add`、`git commit`、`git push` 每個指令單獨執行，禁止用 `&&`、`;` 或換行串在同一次執行，因為 hook 要逐一檢查；唯讀指令不受這條限制。
 	1. 執行 `git add <檔案>`。
 	2. 建立審查標記。步驟 8 已完成審查，所以直接建立，不要先 commit 一次讓 hook 攔下：
 		- 前提：步驟 8 審查後，staged 的檔案沒有再修改。若有修改，先只審查改過的部分。
@@ -104,5 +118,8 @@ effort: medium
 		- 若 workflow-core 的 hook 仍然攔下（例如偵測到 `debugger`）：依 hook 訊息處理，再從步驟 12.1 重來。
 	4. 執行 `git push -u origin <目前分支>`。
 		- 若 pre-push hook 失敗：列出失敗項目與錯誤訊息，停止，請使用者決定要先修還是調整。修完後用新的 commit 修正，不使用 `--amend`。
-	5. 用寫檔工具把 PR 內容寫到 `$(git rev-parse --git-dir)/dev-buddy/pr-<編號>.md`，再執行 `gh pr create --title "<標題>" --body-file <該檔案>`。不要用 `--body` 傳多行內容，PowerShell 容易跳脫錯誤。
-13. 刪除驗證紀錄檔 `$(git rev-parse --git-dir)/dev-buddy/issue-<編號>.md` 與 PR 內容檔 `pr-<編號>.md`，再回報 PR 網址。
+	5. 執行 `gh pr create --title "<標題>" --body-file <步驟 10 的 PR 內容檔>`。不要用 `--body` 傳多行內容，PowerShell 容易跳脫錯誤。
+	6. PR 建立後的 CI：
+		- pre-push hook 已啟用（判斷方式同步驟 4）：lint、測試與 build 已由 pre-push 把關，GitHub Actions 的失敗屬已知狀況。不讀 CI 狀態、不提議 Auto-fix、不呼叫 PR 或 CI 監看工具。在報告中註明「CI 由 pre-push 把關」。
+		- pre-push hook 未啟用：依環境的一般做法處理 CI。
+13. 刪除驗證紀錄檔 `$(git rev-parse --git-dir)/dev-buddy/issue-<編號>.md`、PR 內容檔 `pr-<編號>.md` 與截圖資料夾 `issue-<編號>/`，再回報 PR 網址。
