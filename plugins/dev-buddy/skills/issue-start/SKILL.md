@@ -12,6 +12,18 @@ effort: high
 
 若 `$ARGUMENTS` 是空的，請使用者提供 issue 編號，然後停止。
 
+## 省 token 原則
+
+每次工具呼叫都要重讀整份上下文，所以呼叫次數、讀進來的內容與返工次數決定用量。全程遵守：
+
+- **合併呼叫**：彼此獨立的讀檔、搜尋與唯讀指令，放在同一則訊息平行送出。唯讀的 `git`、`gh` 查詢可以用 `&&` 串在同一次執行。
+- **子代理**：預設不派。先自己用 Grep、Glob 找，2～3 次搜尋能回答就不派。必須派時：限定 repo 與關鍵字，指定較便宜的模型（盤點、搜尋用 `haiku` 或 `sonnet`），要求只回結論表格（`檔案:行號` 加一句說明）。等待期間不重複探索子代理負責的範圍。
+- **讀檔**：大檔先用 Grep 定位，再用 offset、limit 只讀需要的段落。
+- **指令輸出**：測試用精簡 reporter，例如 vitest `--reporter=dot`、Playwright `--reporter=line`。build、E2E 的長輸出用 `tail` 或 `Select-String` 只留錯誤與摘要。
+- **截圖**：AI 不逐張讀截圖。截圖交給使用者看，用傳檔工具或列出路徑。瀏覽器檢查優先讀頁面文字或用 JS 檢查 DOM；必要的截圖縮小（`scale: 0.5`），只看 1 張代表性的。
+- **改檔**：一律用編輯或寫檔工具，不用 shell 腳本改寫檔案內容。腳本容易弄壞換行與編碼，造成返工。
+- **輸出**：中間階段只講 1～3 句結論。驗收核對表只在最後的報告出現一次。
+
 ## 開始前：確認 repo
 
 1. 執行 `git rev-parse --show-toplevel`。
@@ -22,12 +34,13 @@ effort: high
 
 ## 步驟
 
-1. 執行 `gh issue view $ARGUMENTS --comments`，讀取標題、內容與留言。
+1. 執行 `gh issue view $ARGUMENTS --json title,body,comments`，讀取標題、內容與留言。JSON 格式比預設輸出精簡，也避免 Windows 上偶發的空輸出。
 	- 若指令失敗，回報錯誤訊息並停止。常見原因：未登入 `gh`、不在 git 專案內、編號不存在、issue 在另一個 repo。
 2. 檢查 issue 是否有驗收條件（可逐條驗證的完成標準）。內容與留言都要看；留言中若有之前附加的驗收條件，以最新一則為準。
 	- 若有：逐條列出。
 	- 若沒有或內容模糊：讀相關程式碼，草擬 3～7 條驗收條件。不要在這裡停下來詢問，把草擬的條件放進步驟 5 的計畫，讓使用者一次確認條件與計畫。
 3. 讀相關程式碼，找出要修改的位置與可重用的既有函式。
+	- 若改動依賴其他 repo 的契約（例如後端 API 的回傳格式、欄位、權限），在這一步一起核對，把結論寫進計畫。不要等到審查階段才補查，否則要再讀一次程式碼。
 4. 確認專案現有的測試工具：讀 `package.json` 的 `scripts` 與 devDependencies，找 `playwright.config.*`、`vitest.config.*`、`jest.config.*`、`pytest.ini`、`pyproject.toml`，以及既有測試的資料夾與命名方式。
 5. 提出實作計畫，內容包含：
 	- 若步驟 2 有新草擬的驗收條件：放在計畫最前面，標明「草擬，待確認」。
@@ -45,7 +58,11 @@ effort: high
 
 ## 計畫確認後
 
-以下的「受影響的測試」指：這次新增或修改的測試檔，加上直接測試被修改模組的既有測試檔。
+以下的「受影響的測試」指：這次新增或修改的測試檔，加上直接或間接引用被修改模組的既有測試檔。用測試工具找出間接引用，避免到 pre-push 才失敗：
+
+- vitest：`npx vitest related <改動檔...> --run`
+- jest：`npx jest --findRelatedTests <改動檔...>`
+- 其他工具：搜尋引用被修改模組的測試檔。
 
 1. 確認工作區沒有未 commit 的改動。若有，列出檔案並詢問使用者如何處理，不得自行 stash 或丟棄。
 2. 切到預設分支並 `git pull`，再用 `git switch -c <分支名稱>` 開分支。
@@ -65,9 +82,11 @@ effort: high
 6. 做一次輕量自我審查，這就是團隊標準要求的完成前自我審查。不派 subagent，也不執行審查類 skill；完整審查在 issue-finish 進行。
 	- 逐條對照驗收條件，確認每條都有對應的改動與測試。
 	- 檢查新增的程式碼有沒有殘留 `console.log`、`debugger`、`TODO`、寫死的假資料、被吞掉的錯誤、hardcode 的機密。
+	- 資安推演：若改動新增或修改登入、權限、分享、公開連結、檔案下載等關卡，列出所有能取得同一份資料的入口（其他路由、分享頁、API、匯出功能），逐一確認都有同樣的關卡。在這裡補齊，不要留到 issue-finish 的審查才發現。
 	- 若檢查後修改了程式，重跑受影響的測試。
-7. 在最後一次修改程式之後，跑一次收尾檢查：
+7. 在最後一次修改程式之後，跑一次收尾檢查。以下各項彼此獨立：同一則訊息平行送出，執行較久的用背景執行，全部回來後再一起判讀。
 	1. E2E：跑這次新增或修改的 spec，加上直接斷言被修改行為的既有 spec（例如改了路由守衛就跑測路由權限的 spec）。截圖因此對應最後的程式碼。
+		- 通過後，把截圖複製到 `$(git rev-parse --git-dir)/dev-buddy/issue-<編號>/`（資料夾不存在就先建立）。Playwright 之後再跑時會清空輸出資料夾，複製出來的截圖不受影響，issue-finish 不必為了補截圖重跑 E2E。
 	2. typecheck：若專案有，執行一次。
 	3. 完整檢查（lint、全部單元測試、build）：先確認 pre-push hook 是否真的啟用。
 		1. 取得 hook 目錄：`git config core.hooksPath` 有值就用它（相對路徑以 repo 根目錄為準），否則用 `git rev-parse --git-path hooks`。
@@ -77,13 +96,13 @@ effort: high
 		- 其他項目，或 pre-push hook 未啟用：這裡跑一次。
 	- 若某項失敗而修改程式：修完後只重跑失敗的那項與受影響的測試，不再整套重跑。若改動影響 E2E 涵蓋的畫面，重跑那支 spec。
 8. 記錄驗證狀態，讓 issue-finish 判斷要不要重跑測試：
-	1. 在 repo 根目錄執行下列指令，取得工作區指紋。指紋涵蓋已 commit、未 commit 與未追蹤的檔案，指令不會修改 git index。
+	1. 在 repo 根目錄執行下列指令，取得工作區指紋。指紋涵蓋已 commit、未 commit 與未追蹤的檔案，但排除 `.claude/`（例如 `launch.json` 的改動不影響程式碼，不應讓測試結果失效）。指令不會修改 git index。
 		```bash
-		tmp="$(mktemp)" && cp "$(git rev-parse --git-path index)" "$tmp" && GIT_INDEX_FILE="$tmp" git add -A && GIT_INDEX_FILE="$tmp" git write-tree; rm -f "$tmp"
+		tmp="$(mktemp)" && cp "$(git rev-parse --git-path index)" "$tmp" && GIT_INDEX_FILE="$tmp" git add -A -- . ':(exclude).claude' && GIT_INDEX_FILE="$tmp" git write-tree; rm -f "$tmp"
 		```
 		若終端機是 PowerShell（例如 Windows 上的 Antigravity），改用下列等效指令，結果相同：
 		```powershell
-		$tmp = New-TemporaryFile; Copy-Item (git rev-parse --git-path index) $tmp -Force; $env:GIT_INDEX_FILE = $tmp.FullName; git add -A; git write-tree; Remove-Item Env:GIT_INDEX_FILE; Remove-Item $tmp
+		$tmp = New-TemporaryFile; Copy-Item (git rev-parse --git-path index) $tmp -Force; $env:GIT_INDEX_FILE = $tmp.FullName; git add -A -- . ':(exclude).claude'; git write-tree; Remove-Item Env:GIT_INDEX_FILE; Remove-Item $tmp
 		```
 	2. 建立紀錄資料夾：bash 執行 `mkdir -p "$(git rev-parse --git-dir)/dev-buddy"`；PowerShell 執行 `New-Item -ItemType Directory -Force (Join-Path (git rev-parse --git-dir) dev-buddy)`。
 	3. 寫入驗證紀錄檔 `$(git rev-parse --git-dir)/dev-buddy/issue-<編號>.md`。`<編號>` 只取數字。這個檔案在 `.git` 資料夾內，不會被 commit。內容格式：
@@ -92,7 +111,7 @@ effort: high
 		checks: <步驟 7 實際跑過且通過的指令，例如 npm run typecheck；交給 pre-push 的項目寫「pre-push：npm run lint、npm test、npm run build」>
 		results: <各項結果，例如 npm test 135 個檔案、688 個測試通過>
 		e2e: <跑過的 spec 路徑>
-		screenshots: <截圖檔路徑，一行一個>
+		screenshots: <步驟 7.1 複製到 dev-buddy/issue-<編號>/ 的截圖路徑，一行一個>
 		```
-9. 完成後回報：改了哪些檔案、新增哪些測試、測試結果與截圖路徑。
+9. 完成後回報：改了哪些檔案、新增哪些測試、測試結果與截圖路徑。截圖用傳檔工具給使用者看，或列出路徑，不讀進上下文。
 10. 提醒使用者：先自己測試，測完再執行 `/dev-buddy:issue-finish $ARGUMENTS`（Antigravity 為 `/issue-finish $ARGUMENTS`）。若自己測試時改了程式，issue-finish 會偵測到並重跑受影響的測試。
