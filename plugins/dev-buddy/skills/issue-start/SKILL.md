@@ -31,6 +31,9 @@ effort: high
 	- 失敗（目前目錄不是 git repo，例如多個 repo 並列的工作區）：列出下一層含 `.git` 的子資料夾。若使用者的說明無法判斷 issue 屬於哪個 repo，請使用者指定，然後停止。
 2. 選定 repo 後，所有 `git`、`gh` 指令都在該 repo 根目錄執行。
 3. 若 issue 需要改動多個 repo：在計畫中列出處理順序，一次只處理一個 repo。每個 repo 各開分支、各開 PR。
+4. 判斷是否為 worktree 模式：在 repo 根目錄執行 `git rev-parse --path-format=absolute --git-dir --git-common-dir`，可與步驟 1 的 `gh issue view` 在同一則訊息平行送出。
+	- 兩行結果不同：目前在 git worktree 中（例如同時處理多個 issue，每個 issue 一個 worktree），以下稱「worktree 模式」。
+	- 兩行結果相同：一般模式。
 
 ## 步驟
 
@@ -42,6 +45,10 @@ effort: high
 3. 讀相關程式碼，找出要修改的位置與可重用的既有函式。
 	- 若改動依賴其他 repo 的契約（例如後端 API 的回傳格式、欄位、權限），在這一步一起核對，把結論寫進計畫。不要等到審查階段才補查，否則要再讀一次程式碼。
 4. 確認專案現有的測試工具：讀 `package.json` 的 `scripts` 與 devDependencies，找 `playwright.config.*`、`vitest.config.*`、`jest.config.*`、`pytest.ini`、`pyproject.toml`，以及既有測試的資料夾與命名方式。
+	- 有 E2E 設定時，一併記下：base URL 與 port、是否沿用已啟動的 server（例如 Playwright 的 `webServer.reuseExistingServer`）、base URL 能不能用環境變數覆寫（例如 `PLAYWRIGHT_BASE_URL`），以及 `webServer` 的啟動指令是否跟著使用該 port。步驟 7.1 的 port 檢查會用到。
+	- worktree 模式：新的 worktree 通常沒有安裝套件，也沒有 `.env`。用 Glob 確認，不讀 `.env` 的內容。
+		- 有 `package.json` 而沒有 `node_modules`：記下要執行的安裝指令，依 lock 檔選擇，例如 `package-lock.json` 用 `npm ci`、`pnpm-lock.yaml` 用 `pnpm install --frozen-lockfile`。
+		- 有 `.env.example` 而沒有 `.env`：記下來，請使用者自行複製並填值。
 5. 提出實作計畫，內容包含：
 	- 若步驟 2 有新草擬的驗收條件：放在計畫最前面，標明「草擬，待確認」。
 	- 分支名稱：依 `workflow-core:git-workflow`（Antigravity 為 `git-workflow`）規則，格式 `<類型>/$ARGUMENTS-<英文簡述>`。類型依改動性質選一種：新功能 `feature`、修 bug `bugfix`、效能 `perf`、重構 `refactor`。
@@ -54,6 +61,7 @@ effort: high
 	- 要新增的測試檔路徑，沿用專案既有的資料夾與命名方式。
 	- 會用到假資料、mock 或寫死值的地方。若有，說明原因與之後如何換成真實作。
 	- 若專案沒有對應的測試工具：該條改列為 `人工`，並在計畫中詢問使用者是否要導入。不得自行安裝測試框架。
+	- worktree 模式且步驟 4 發現缺少套件或 `.env`：列一項「環境準備」，寫出要執行的安裝指令，以及要使用者自行複製的 `.env`。安裝指令隨計畫一起確認，不另外詢問。
 6. 停下來，等使用者一次確認驗收條件與計畫。這是 issue-start 唯一的確認點。確認前不得修改任何檔案、不得開分支。
 
 ## 計畫確認後
@@ -65,7 +73,10 @@ effort: high
 - 其他工具：搜尋引用被修改模組的測試檔。
 
 1. 確認工作區沒有未 commit 的改動。若有，列出檔案並詢問使用者如何處理，不得自行 stash 或丟棄。
-2. 切到預設分支並 `git pull`，再用 `git switch -c <分支名稱>` 開分支。
+2. 開分支，依步驟「開始前」4 的模式選擇做法：
+	- 一般模式：切到預設分支並 `git pull`，再用 `git switch -c <分支名稱>` 開分支。
+	- worktree 模式：不切到預設分支（預設分支可能已在其他資料夾 checkout，切換會失敗）。執行 `git fetch origin <預設分支>`，再用 `git switch -c <分支名稱> origin/<預設分支>` 開分支。目前所在的分支若是建立 worktree 時自動產生的空分支，保留不刪。
+	- 計畫中有「環境準備」時：開分支後執行計畫中的安裝指令。使用者還沒複製 `.env` 而測試需要它時，提醒使用者並等待，不得自行建立或填寫 `.env`。
 3. 若驗收條件是這次草擬的：把確認後的條件以留言附加到 issue，讓之後的 issue-finish（包含在新對話執行時）讀得到。
 	- 用寫檔工具把留言內容寫到 `$(git rev-parse --git-dir)/dev-buddy/issue-<編號>-ac.md`（資料夾不存在就先依步驟 8.2 建立），再執行 `gh issue comment $ARGUMENTS --body-file <該檔案>`，完成後刪除該檔案。
 	- 禁止用 `gh issue edit --body`，它會覆蓋 issue 原本的內容。
@@ -86,6 +97,15 @@ effort: high
 	- 若檢查後修改了程式，重跑受影響的測試。
 7. 在最後一次修改程式之後，跑一次收尾檢查。以下各項彼此獨立：同一則訊息平行送出，執行較久的用背景執行，全部回來後再一起判讀。
 	1. E2E：跑這次新增或修改的 spec，加上直接斷言被修改行為的既有 spec（例如改了路由守衛就跑測路由權限的 spec）。截圖因此對應最後的程式碼。
+		- 執行前先做 port 檢查。同時處理多個 issue 時，其他資料夾的 dev server 可能已占用同一個 port；若 E2E 設定會沿用已啟動的 server，測試會打到別人的程式碼，而且照樣顯示通過。
+			1. 檢查步驟 4 記下的 port 是否已有程式在 listen：
+				- PowerShell：`Get-NetTCPConnection -State Listen -LocalPort <port> -ErrorAction SilentlyContinue`
+				- bash（macOS、Linux）：`lsof -nP -iTCP:<port> -sTCP:LISTEN`；Git Bash（Windows）：`netstat -ano | grep LISTENING | grep ":<port> "`
+			2. 沒有輸出：port 空著，照常執行。
+			3. 已被占用，而且設定會沿用已啟動的 server：不得直接執行。
+				- base URL 能用環境變數覆寫，且 `webServer` 的啟動指令會跟著使用該 port：從原 port 往上找第一個空著的 port，用同樣的指令確認空著，再用該環境變數執行，例如 `PLAYWRIGHT_BASE_URL=http://127.0.0.1:<新 port>`。
+				- 不能覆寫：回報被占用的 port，請使用者停掉該 server 或調整設定，然後停止。
+			4. 已被占用，但設定不沿用已啟動的 server（例如 Playwright 會因 port 被占用而報錯）：同 3 改用空著的 port；不能覆寫時回報並停止。
 		- 通過後，把截圖複製到 `$(git rev-parse --git-dir)/dev-buddy/issue-<編號>/`（資料夾不存在就先建立）。Playwright 之後再跑時會清空輸出資料夾，複製出來的截圖不受影響，issue-finish 不必為了補截圖重跑 E2E。
 	2. typecheck：若專案有，執行一次。
 	3. 完整檢查（lint、全部單元測試、build）：先確認 pre-push hook 是否真的啟用。
@@ -111,7 +131,9 @@ effort: high
 		checks: <步驟 7 實際跑過且通過的指令，例如 npm run typecheck；交給 pre-push 的項目寫「pre-push：npm run lint、npm test、npm run build」>
 		results: <各項結果，例如 npm test 135 個檔案、688 個測試通過>
 		e2e: <跑過的 spec 路徑>
+		e2e-base-url: <E2E 實際使用的 base URL，例如 http://127.0.0.1:5177；用設定預設值時也寫出>
 		screenshots: <步驟 7.1 複製到 dev-buddy/issue-<編號>/ 的截圖路徑，一行一個>
 		```
 9. 完成後回報：改了哪些檔案、新增哪些測試、測試結果與截圖路徑。截圖用傳檔工具給使用者看，或列出路徑，不讀進上下文。
 10. 提醒使用者：先自己測試，測完再執行 `/dev-buddy:issue-finish $ARGUMENTS`（Antigravity 為 `/issue-finish $ARGUMENTS`）。若自己測試時改了程式，issue-finish 會偵測到並重跑受影響的測試。
+	- worktree 模式：提醒自己測試時，dev server 的 port 可能被其他 worktree 占用，要改用空著的 port；E2E 若用了非預設 port，一併告知驗證紀錄中的 `e2e-base-url`。
