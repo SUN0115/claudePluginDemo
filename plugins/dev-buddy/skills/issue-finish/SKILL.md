@@ -31,6 +31,21 @@ effort: medium
 	- 成功：以下所有步驟都在這個 repo 根目錄執行。
 	- 失敗（目前目錄不是 git repo，例如多個 repo 並列的工作區）：列出下一層含 `.git` 的子資料夾，找出目前分支名稱含 `$ARGUMENTS` 的 repo。找不到或超過一個時，請使用者指定，然後停止。
 2. 選定 repo 後，所有 `git`、`gh` 指令都在該 repo 根目錄執行。
+3. 判斷是否為 worktree 模式：執行 `git rev-parse --path-format=absolute --git-dir --git-common-dir`，可與下方步驟 3 的 `git status` 一起送出。兩行結果不同時為「worktree 模式」（同時處理多個 issue，每個 issue 一個 worktree）。
+
+## Port 檢查
+
+以下步驟啟動 E2E 或 dev server 前都要做。同時處理多個 issue 時，其他資料夾的 dev server 可能已占用同一個 port；若設定會沿用已啟動的 server（例如 Playwright 的 `webServer.reuseExistingServer`、內建瀏覽器的 `.claude/launch.json`），會打到別人的程式碼，而且照樣顯示通過。
+
+1. 決定 port：E2E 先用驗證紀錄中的 `e2e-base-url`，沒有就用設定中的 base URL；dev server 用 `.claude/launch.json` 的 `port`。
+2. 檢查是否已有程式在 listen：
+	- PowerShell：`Get-NetTCPConnection -State Listen -LocalPort <port> -ErrorAction SilentlyContinue`
+	- bash（macOS、Linux）：`lsof -nP -iTCP:<port> -sTCP:LISTEN`；Git Bash（Windows）：`netstat -ano | grep LISTENING | grep ":<port> "`
+3. 沒有輸出：照常執行。
+4. 已被占用（這次對話自己啟動的 server 除外）：從原 port 往上找第一個空著的 port。
+	- E2E：base URL 能用環境變數覆寫（例如 `PLAYWRIGHT_BASE_URL`），且 `webServer` 的啟動指令會跟著使用該 port 時，用該環境變數執行。
+	- dev server：修改這個資料夾的 `.claude/launch.json` 的 `port` 與 `url`，並確認啟動指令真的使用該 port，例如 Vite 加上 `-- --port <port> --strictPort`。`.claude/` 不算進工作區指紋，修改不會讓驗證結果失效。
+	- 無法改用其他 port：回報被占用的 port，請使用者停掉該 server 或調整設定，然後停止。
 
 ## 步驟
 
@@ -57,9 +72,9 @@ effort: medium
 	2. 讀驗證紀錄檔 `$(git rev-parse --git-dir)/dev-buddy/issue-<編號>.md`。`<編號>` 只取數字。
 	3. 若指紋與紀錄相同：程式碼在 issue-start 驗證後沒有變動。
 		- 不重跑單元測試與完整檢查，直接沿用紀錄中的結果。紀錄中標為「pre-push」的項目，交給步驟 12 的 push 執行。
-		- 不重跑 E2E。截圖使用紀錄中 `dev-buddy/issue-<編號>/` 的檔案。只有該資料夾的截圖已不存在時，才重跑紀錄中的 spec，並把新截圖複製到同一個資料夾。
+		- 不重跑 E2E。截圖使用紀錄中 `dev-buddy/issue-<編號>/` 的檔案。只有該資料夾的截圖已不存在時，才重跑紀錄中的 spec（先做 Port 檢查），並把新截圖複製到同一個資料夾。
 	4. 若指紋不同，或沒有紀錄檔：
-		- 跑受影響的測試，以及這次新增或修改的 E2E spec。
+		- 跑受影響的測試，以及這次新增或修改的 E2E spec。E2E 執行前先做 Port 檢查。
 		- 完整檢查（typecheck、lint、全部單元測試、build）：先確認 pre-push hook 是否真的啟用。
 			1. 取得 hook 目錄：`git config core.hooksPath` 有值就用它（相對路徑以 repo 根目錄為準），否則用 `git rev-parse --git-path hooks`。
 			2. hook 目錄裡有 `pre-push` 檔案才算啟用。只有 `.husky/pre-push` 而 hook 目錄沒有 `pre-push`，視為未啟用。
@@ -70,7 +85,7 @@ effort: medium
 5. 畫面驗收（純後端改動跳過這一步）：
 	- 驗證方式為 `E2E` 的條件：使用 E2E 產生的截圖（檔名 `ac<條件序號>-<英文簡述>.png`）當證據，不另外開瀏覽器。用傳檔工具把截圖給使用者看，AI 不讀進上下文；E2E 的斷言已證明行為正確。
 	- 只在以下情況用瀏覽器驗收：條件標為 `人工` 且能在畫面上操作，或條件影響畫面但沒有 E2E 截圖。步驟如下：
-		1. 啟動 dev server。優先使用 Claude 內建瀏覽器：用 `.claude/launch.json` 的設定啟動，沒有設定就依 `package.json` 建立一份。若內建瀏覽器不可用，改用 Claude in Chrome；兩者都不可用時，跳過這一步並在報告註明。在 Antigravity 中，改用 Antigravity 自己的瀏覽器工具；沒有瀏覽器工具時，跳過這一步並在報告註明。
+		1. 啟動 dev server，啟動前先做 Port 檢查。優先使用 Claude 內建瀏覽器：用 `.claude/launch.json` 的設定啟動，沒有設定就依 `package.json` 建立一份。若內建瀏覽器不可用，改用 Claude in Chrome；兩者都不可用時，跳過這一步並在報告註明。在 Antigravity 中，改用 Antigravity 自己的瀏覽器工具；沒有瀏覽器工具時，跳過這一步並在報告註明。
 		2. 依這些條件逐條操作畫面。先用頁面文字、無障礙樹或 JS 檢查 DOM 判斷結果，每條只截 1 張圖給使用者看（`scale: 0.5`）。
 		3. 檢查 console 錯誤與失敗的網路請求（4xx、5xx）。
 		4. 需要登入時，只能使用專案 seed、fixture 或範例設定檔裡的測試帳號，或請使用者在瀏覽器面板中自行登入。不得使用或詢問使用者的真實密碼。
@@ -123,3 +138,4 @@ effort: medium
 		- pre-push hook 已啟用（判斷方式同步驟 4）：lint、測試與 build 已由 pre-push 把關，GitHub Actions 的失敗屬已知狀況。不讀 CI 狀態、不提議 Auto-fix、不呼叫 PR 或 CI 監看工具。在報告中註明「CI 由 pre-push 把關」。
 		- pre-push hook 未啟用：依環境的一般做法處理 CI。
 13. 刪除驗證紀錄檔 `$(git rev-parse --git-dir)/dev-buddy/issue-<編號>.md`、PR 內容檔 `pr-<編號>.md` 與截圖資料夾 `issue-<編號>/`，再回報 PR 網址。
+	- worktree 模式：提醒使用者 PR 合併後可以移除這個 worktree（`git worktree remove <路徑>`，或由 Claude 桌面 App 清理）。在 Windows 上，移除前要先停掉這個資料夾的 dev server 與 E2E，否則 `node_modules` 裡的檔案被鎖住，會刪不掉。不要自行移除 worktree。

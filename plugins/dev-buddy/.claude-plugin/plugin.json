@@ -1,6 +1,6 @@
 {
   "name": "dev-buddy",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "issue 工作流 plugin：issue-start／issue-finish（驗收條件、測試與截圖驗收、程式碼未變不重跑測試、審查與開 PR），搭配 fullstack-dev-kit 的 workflow-core 使用；另附 explain 指令、reviewer agent、dev-tools MCP server 等零件範例。",
   "author": { "name": "ian" },
   "license": "MIT",
