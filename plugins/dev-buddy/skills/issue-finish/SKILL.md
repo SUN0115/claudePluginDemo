@@ -137,5 +137,7 @@ effort: medium
 	6. PR 建立後的 CI：
 		- pre-push hook 已啟用（判斷方式同步驟 4）：lint、測試與 build 已由 pre-push 把關，GitHub Actions 的失敗屬已知狀況。不讀 CI 狀態、不提議 Auto-fix、不呼叫 PR 或 CI 監看工具。在報告中註明「CI 由 pre-push 把關」。
 		- pre-push hook 未啟用：依環境的一般做法處理 CI。
-13. 刪除驗證紀錄檔 `$(git rev-parse --git-dir)/dev-buddy/issue-<編號>.md`、PR 內容檔 `pr-<編號>.md` 與截圖資料夾 `issue-<編號>/`，再回報 PR 網址。
-	- worktree 模式：提醒使用者 PR 合併後可以移除這個 worktree（`git worktree remove <路徑>`，或由 Claude 桌面 App 清理）。在 Windows 上，移除前要先停掉這個資料夾的 dev server 與 E2E，否則 `node_modules` 裡的檔案被鎖住，會刪不掉。不要自行移除 worktree。
+13. 刪除驗證紀錄檔 `$(git rev-parse --git-dir)/dev-buddy/issue-<編號>.md` 與 PR 內容檔 `pr-<編號>.md`，再回報 PR 網址。
+	- 保留截圖資料夾 `issue-<編號>/`，使用者要把截圖拖進 PR，merge 時才看得到畫面。有截圖時，報告列出這個資料夾的絕對路徑，並說明：請自行把截圖拖進 PR 的留言框，拖完可以刪除這個資料夾。不要自行打開資料夾或 PR 網頁。
+	- 沒有截圖（例如純後端改動）：資料夾不存在，不用列出。
+	- worktree 模式：提醒使用者 PR 合併後可以移除這個 worktree（`git worktree remove <路徑>`，或由 Claude 桌面 App 清理）。在 Windows 上，移除前要先停掉這個資料夾的 dev server 與 E2E，否則 `node_modules` 裡的檔案被鎖住，會刪不掉。不要自行移除 worktree。移除 worktree 時，截圖資料夾會一起刪掉。
