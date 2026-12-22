@@ -4,11 +4,11 @@ GitHub issue 的開工與收尾工作流 plugin，搭配 fullstack-dev-kit 的 `
 
 - **Skill** `issue-start`、`issue-finish`：只能由你輸入指令觸發。
 	- `issue-start`：讀 issue、草擬驗收條件，與實作計畫一起確認一次；實作、寫測試，E2E 只在最後跑一次並在驗收點截圖；在 `.git/dev-buddy/` 記錄工作區指紋。
-	- `issue-finish`：指紋沒變就沿用 issue-start 的測試結果與截圖；審查只在主對話用 `workflow-core:code-review` 做一次；commit message 依 `workflow-core:git-workflow` 格式；push 後開 PR。
+	- `issue-finish`：指紋沒變就沿用 issue-start 的測試結果與截圖；程式改動派 1 個全新的 `workflow-core:code-reviewer` 獨立審查，只改文件、顯示文字、純樣式或測試時才在主對話審查；commit message 依 `workflow-core:git-workflow` 格式；push 後開 PR，並把審查紀錄貼成 PR 的 Review。
 	- 已啟用的 pre-push hook 會跑的檢查，不在 skill 內重跑。pre-push 已啟用時，開 PR 後不處理 GitHub Actions 的 CI 結果。
 	- 目前目錄不是 git repo 時（多個 repo 並列的工作區），先選定 issue 所屬的子 repo。
 	- `effort` 只作用在輸入指令的那一回合，Antigravity 會忽略這個欄位。
-	- 兩個 skill 共用一段「省 token 原則」：合併工具呼叫、預設不派子代理、只讀需要的段落、過濾指令輸出、AI 不讀截圖、驗收表只出現一次。
+	- 兩個 skill 共用一段「省 token 原則」：合併工具呼叫、預設不派子代理（`issue-finish` 的 reviewer 除外）、只讀需要的段落、過濾指令輸出、AI 不讀截圖、驗收表只出現一次。
 	- 工作區指紋排除 `.claude/`。E2E 截圖複製到 `.git/dev-buddy/issue-<編號>/`，Playwright 重跑時不會被清掉。
 	- 支援在 git worktree 中執行，可以同時處理多個 issue。做法見「平行處理多個 issue」。
 - **Hook**：

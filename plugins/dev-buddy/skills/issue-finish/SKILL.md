@@ -1,6 +1,6 @@
 ---
 name: issue-finish
-description: 收尾一張 GitHub issue：沿用或補跑測試、用截圖驗收畫面、核對驗收條件、審查程式、commit、push 並開 PR。使用者測試完後輸入 /dev-buddy:issue-finish <編號> 時使用。
+description: 收尾一張 GitHub issue：沿用或補跑測試、用截圖驗收畫面、核對驗收條件、派獨立 reviewer 審查程式、commit、push、開 PR 並附上審查紀錄。使用者測試完後輸入 /dev-buddy:issue-finish <編號> 時使用。
 argument-hint: <issue 編號>
 disable-model-invocation: true
 effort: medium
@@ -9,7 +9,7 @@ effort: medium
 # 收尾 issue #$ARGUMENTS
 
 目標：用測試與實際操作證明驗收條件都已達成、程式經過審查，再 commit、push 並開 PR，讓 PR 合併時自動關閉 issue。
-原則：程式碼沒變就不重跑測試，審查只做一次。
+原則：程式碼沒變就不重跑測試。完整審查只做一次，修正後最多複查 1 次。審查結果留在 PR 上。
 
 若 `$ARGUMENTS` 是空的，請使用者提供 issue 編號，然後停止。
 
@@ -18,7 +18,7 @@ effort: medium
 每次工具呼叫都要重讀整份上下文，所以呼叫次數、讀進來的內容與返工次數決定用量。全程遵守：
 
 - **合併呼叫**：彼此獨立的讀檔、搜尋與唯讀指令，放在同一則訊息平行送出。唯讀的 `git`、`gh` 查詢可以用 `&&` 串在同一次執行。
-- **子代理**：預設不派。先自己用 Grep、Glob 找，2～3 次搜尋能回答就不派。必須派時：限定 repo 與關鍵字，指定較便宜的模型（盤點、搜尋用 `haiku` 或 `sonnet`），要求只回結論表格（`檔案:行號` 加一句說明）。等待期間不重複探索子代理負責的範圍。
+- **子代理**：預設不派，唯一例外是步驟 8 的 reviewer。先自己用 Grep、Glob 找，2～3 次搜尋能回答就不派。必須派時：限定 repo 與關鍵字，指定較便宜的模型（盤點、搜尋用 `haiku` 或 `sonnet`），要求只回結論表格（`檔案:行號` 加一句說明）。等待期間不重複探索子代理負責的範圍。
 - **讀檔**：大檔先用 Grep 定位，再用 offset、limit 只讀需要的段落。
 - **指令輸出**：測試用精簡 reporter，例如 vitest `--reporter=dot`、Playwright `--reporter=line`。build、E2E 的長輸出用 `tail` 或 `Select-String` 只留錯誤與摘要。
 - **截圖**：AI 不逐張讀截圖。截圖交給使用者看，用傳檔工具或列出路徑。瀏覽器檢查優先讀頁面文字或用 JS 檢查 DOM；必要的截圖縮小（`scale: 0.5`），只看 1 張代表性的。
@@ -99,16 +99,49 @@ effort: medium
 
 ### 三、審查
 
-8. 審查只做一次，在主對話中進行，不派 subagent：
-	- 使用 `workflow-core:code-review`（Antigravity 為 `code-review`）skill 審查這次所有變更，包含未 commit 的改動。告訴它：測試與檢查已在步驟 4 處理，不要詢問或重跑驗證指令。
-	- 若改動涉及登入、權限、使用者輸入、檔案上傳或下載、SQL：在同一次審查中加入下列安全重點，不另外執行 `workflow-core:security-review`（Antigravity 為 `security-review`）。只回報有具體攻擊路徑、且信心高的問題。
+8. 審查這次所有變更，包含未 commit 與未追蹤的檔案。完整審查只做一次：
+	1. 依步驟 3 的檔案清單選擇審查方式：
+		- **主對話審查**：所有改動都屬於文件、顯示文字、純樣式或測試時使用。用 `workflow-core:code-review`（Antigravity 為 `code-review`）skill 審查，不派 subagent。告訴它：測試與檢查已在步驟 4 處理，不要詢問或重跑驗證指令。
+		- **獨立審查**：其他情況一律使用。派 1 個 `workflow-core:code-reviewer`（Antigravity 為 `code-reviewer`）subagent。必須開新的 subagent，禁止用 `fork`，因為 fork 會帶入這個對話寫程式時的思路。
+		- 應該用獨立審查，但環境不能派 subagent 或沒有安裝這個 reviewer：改用主對話審查，並在審查紀錄註明「非獨立審查」與原因。
+	2. 獨立審查時，在 prompt 提供下列內容。只給事實，不寫「我認為沒問題」這類結論，也不說明實作時的取捨：
+		- repo 根目錄的絕對路徑、issue 編號與驗收條件。
+		- 審查範圍：先執行 `git merge-base <預設分支> HEAD` 取得基準 commit，再請 reviewer 執行 `git diff <基準 commit>`，這個 diff 涵蓋已 commit 與未 commit 的改動。未追蹤的檔案不在 diff 內，另外列出路徑。與這張 issue 無關的檔案，列為排除。
+		- 限制：唯讀，不修改檔案，不執行測試、build 或安裝指令，不讀 `.env`。測試已在步驟 4 處理。
+		- 讀取範圍：先讀 diff，再讀判斷問題所需的程式段落。規則檔只讀 `review-guidelines.md` 與這次改動用得到的 `references/rules/`，不逐一全讀。
+		- 回報格式：只列有具體失敗情境的問題。每個問題寫等級、`檔案:行號`、失敗情境與修法，最後列出各等級數量。沒有問題就寫「沒有發現問題」，不湊數。
+	3. 若改動涉及登入、權限、使用者輸入、檔案上傳或下載、SQL：不論哪種審查方式，都在同一次審查加入下列安全重點，不另外執行 `workflow-core:security-review`（Antigravity 為 `security-review`）。只回報有具體攻擊路徑、且信心高的問題。
 		- 注入：SQL、command、路徑、template。
 		- 認證繞過、權限提升、session 或 token 驗證錯誤。
 		- XSS 與不安全的 HTML API，例如 `v-html`、`innerHTML`。
 		- open redirect。
 		- 機密或個資外洩。
-	- 若有 🔴 CRITICAL 或 🟠 HIGH 等級的問題（code-review 標為「嚴重」的也算）：列出，請使用者決定要先修還是先 commit。團隊審查標準要求這兩級在合併前解決。
-	- 若因審查結果修改了程式：只重跑受影響的測試，只再審查改過的部分。
+	4. 等審查結果回來才繼續。讀對應的程式碼，逐條查證，不直接照單全收：
+		- 問題成立，而且是 🔴 CRITICAL 或 🟠 HIGH（code-review 標為「嚴重」的也算）：列出，請使用者決定要先修還是先 commit。團隊審查標準要求這兩級在合併前解決。
+		- 問題成立，但等級較低：屬於這張 issue 的範圍就修正，否則標為不修並寫原因。
+		- 判定 CRITICAL 或 HIGH 為誤判：把理由告訴使用者，由使用者決定是否接受。
+	5. 若因審查結果修改了程式：
+		- 只重跑受影響的測試。改動影響 E2E 涵蓋的畫面時，重跑那支 spec 並更新截圖。
+		- 複查改過的部分，最多 1 次。獨立審查用 SendMessage 請同一個 reviewer 複查；不能接續同一個 reviewer 時，在主對話複查並在審查紀錄註明。主對話審查則自行複查。
+		- 複查後仍有 CRITICAL 或 HIGH：停止，請使用者決定。
+	6. 用寫檔工具把審查紀錄寫到 `$(git rev-parse --git-dir)/dev-buddy/review-<編號>.md`（資料夾不存在就先建立）。沒有發現問題也要寫。內容格式：
+		```
+		## 審查紀錄（由 AI 產生）
+
+		- 審查方式：<獨立審查（code-reviewer）／主對話審查／非獨立審查，原因>
+		- 範圍：<檔案數與主要模組>
+		- 發現：CRITICAL <n>、HIGH <n>、MEDIUM <n>、LOW <n>
+		- 複查：<沒有修改，不需複查／已複查，結論>
+
+		| 等級 | 位置 | 問題 | 處理 |
+		|---|---|---|---|
+		| <等級> | `<檔案:行號>` | <失敗情境> | <已修：做法／不修：原因／誤判：原因> |
+
+		未處理的風險：<沒有，或逐條列出>
+		```
+		- 如實記錄。判為誤判或不修的問題也要列出，禁止刪除。
+		- 禁止寫入密碼、金鑰、token 與個資。
+		- 若 repo 為公開（`gh repo view --json visibility` 的結果是 `PUBLIC`）且有未修的安全問題：紀錄只寫「有 <n> 個未公開的安全問題」，細節只在對話中告訴使用者。
 
 ### 四、提交
 
@@ -118,14 +151,15 @@ effort: medium
 	- commit message 依 `workflow-core:git-workflow`（Antigravity 為 `git-workflow`）格式：`<emoji> <type>(<scope>): <摘要>`，最後一行寫 `#$ARGUMENTS`。
 10. 準備 PR：
 	- 標題：與 commit 摘要相同。若沒有新 commit，用這次改動的摘要，格式相同。
-	- 內容：改動摘要、驗收條件核對清單（含每條的證據）、測試結果、畫面驗收結果、需要人工確認的項目，最後一行寫 `Closes #$ARGUMENTS`。issue 在另一個 repo 時寫 `Closes <owner>/<repo>#$ARGUMENTS`。
+	- 內容：改動摘要、驗收條件核對清單（含每條的證據）、測試結果、畫面驗收結果、審查摘要、需要人工確認的項目，最後一行寫 `Closes #$ARGUMENTS`。issue 在另一個 repo 時寫 `Closes <owner>/<repo>#$ARGUMENTS`。
 	- 測試結果要寫出每項的來源：沿用 issue-start 的結果（程式碼未變動）、本次重跑，或交給 pre-push hook。
+	- 審查摘要只寫一行：審查方式、各等級數量、未處理的數量，並註明「細節見本 PR 的 Review」。
 	- 用寫檔工具把 PR 內容直接寫到 `$(git rev-parse --git-dir)/dev-buddy/pr-<編號>.md`（資料夾不存在就先建立）。不要先在對話中貼一次完整內容再寫檔。
-11. 一次給使用者看：要 stage 的檔案、commit message、PR 標題、PR 內容檔的路徑，以及 PR 內容的 3 行重點。不在對話中重貼完整 PR 內容。等使用者確認，確認前不得 commit 或 push。若使用者要修改 PR 內容，直接編輯該檔案。
+11. 一次給使用者看：要 stage 的檔案、commit message、PR 標題、PR 內容檔與審查紀錄檔的路徑、PR 內容的 3 行重點，以及審查紀錄的 3 行重點。說明審查紀錄會以 Review 貼到 PR。不在對話中重貼這兩個檔案的完整內容。等使用者確認，確認前不得 commit 或 push。若使用者要修改內容，直接編輯對應的檔案。
 12. 使用者確認後，依序執行下列步驟。`git add`、`git commit`、`git push` 每個指令單獨執行，禁止用 `&&`、`;` 或換行串在同一次執行，因為 hook 要逐一檢查；唯讀指令不受這條限制。
 	1. 執行 `git add <檔案>`。
 	2. 建立審查標記。步驟 8 已完成審查，所以直接建立，不要先 commit 一次讓 hook 攔下：
-		- 前提：步驟 8 審查後，staged 的檔案沒有再修改。若有修改，先只審查改過的部分。
+		- 前提：步驟 8 審查後，staged 的檔案沒有再修改。若有修改，先只審查改過的部分，並更新審查紀錄檔。
 		- bash：`touch "$(git rev-parse --git-path claude-review-done)"`
 		- PowerShell：`New-Item -ItemType File -Force -Path (git rev-parse --git-path claude-review-done) | Out-Null`
 		- 沒有安裝 workflow-core 時，這個標記沒有作用，也不會造成影響。
@@ -134,10 +168,13 @@ effort: medium
 	4. 執行 `git push -u origin <目前分支>`。
 		- 若 pre-push hook 失敗：列出失敗項目與錯誤訊息，停止，請使用者決定要先修還是調整。修完後用新的 commit 修正，不使用 `--amend`。
 	5. 執行 `gh pr create --title "<標題>" --body-file <步驟 10 的 PR 內容檔>`。不要用 `--body` 傳多行內容，PowerShell 容易跳脫錯誤。
-	6. PR 建立後的 CI：
+	6. 執行 `gh pr review <PR 編號> --comment --body-file <步驟 8.6 的審查紀錄檔>`，把審查紀錄貼成 PR 的 Review。
+		- 只用 `--comment`。GitHub 不允許核准自己的 PR，禁止用 `--approve`。
+		- 若失敗：保留審查紀錄檔，回報錯誤訊息與檔案路徑，不重開 PR。
+	7. PR 建立後的 CI：
 		- pre-push hook 已啟用（判斷方式同步驟 4）：lint、測試與 build 已由 pre-push 把關，GitHub Actions 的失敗屬已知狀況。不讀 CI 狀態、不提議 Auto-fix、不呼叫 PR 或 CI 監看工具。在報告中註明「CI 由 pre-push 把關」。
 		- pre-push hook 未啟用：依環境的一般做法處理 CI。
-13. 刪除驗證紀錄檔 `$(git rev-parse --git-dir)/dev-buddy/issue-<編號>.md` 與 PR 內容檔 `pr-<編號>.md`，再回報 PR 網址。
+13. 刪除驗證紀錄檔 `$(git rev-parse --git-dir)/dev-buddy/issue-<編號>.md` 與 PR 內容檔 `pr-<編號>.md`。步驟 12.6 成功時，一併刪除審查紀錄檔 `review-<編號>.md`。再回報 PR 網址與審查結果（各等級數量、未處理的風險）。
 	- 保留截圖資料夾 `issue-<編號>/`，使用者要把截圖拖進 PR，merge 時才看得到畫面。有截圖時，報告列出這個資料夾的絕對路徑，並說明：請自行把截圖拖進 PR 的留言框，拖完可以刪除這個資料夾。不要自行打開資料夾或 PR 網頁。
 	- 沒有截圖（例如純後端改動）：資料夾不存在，不用列出。
 	- worktree 模式：提醒使用者 PR 合併後可以移除這個 worktree（`git worktree remove <路徑>`，或由 Claude 桌面 App 清理）。在 Windows 上，移除前要先停掉這個資料夾的 dev server 與 E2E，否則 `node_modules` 裡的檔案被鎖住，會刪不掉。不要自行移除 worktree。移除 worktree 時，截圖資料夾會一起刪掉。
