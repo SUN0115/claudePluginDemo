@@ -1,6 +1,6 @@
 ---
 name: issue-finish
-description: 收尾一張 GitHub issue：沿用或補跑測試、用截圖驗收畫面、核對驗收條件、派獨立 reviewer 審查程式、commit、push、開 PR 並附上審查紀錄。使用者測試完後輸入 /dev-buddy:issue-finish <編號> 時使用。
+description: 收尾一張 GitHub issue：沿用或補跑測試、用截圖驗收畫面、核對驗收條件、依風險等級審查程式（高風險派獨立 reviewer）、commit、push、開 PR 並附上審查紀錄。使用者測試完後輸入 /dev-buddy:issue-finish <編號> 時使用。
 argument-hint: <issue 編號>
 disable-model-invocation: true
 effort: medium
@@ -18,12 +18,28 @@ effort: medium
 每次工具呼叫都要重讀整份上下文，所以呼叫次數、讀進來的內容與返工次數決定用量。全程遵守：
 
 - **合併呼叫**：彼此獨立的讀檔、搜尋與唯讀指令，放在同一則訊息平行送出。唯讀的 `git`、`gh` 查詢可以用 `&&` 串在同一次執行。
-- **子代理**：預設不派，唯一例外是步驟 8 的 reviewer。先自己用 Grep、Glob 找，2～3 次搜尋能回答就不派。必須派時：限定 repo 與關鍵字，指定較便宜的模型（盤點、搜尋用 `haiku` 或 `sonnet`），要求只回結論表格（`檔案:行號` 加一句說明）。等待期間不重複探索子代理負責的範圍。
+- **子代理**：預設不派，唯一例外是步驟 8 高風險改動的 reviewer。先自己用 Grep、Glob 找，2～3 次搜尋能回答就不派。必須派時：限定 repo 與關鍵字，指定較便宜的模型（盤點、搜尋用 `haiku` 或 `sonnet`），要求只回結論表格（`檔案:行號` 加一句說明）。等待期間不重複探索子代理負責的範圍。
 - **讀檔**：大檔先用 Grep 定位，再用 offset、limit 只讀需要的段落。
 - **指令輸出**：測試用精簡 reporter，例如 vitest `--reporter=dot`、Playwright `--reporter=line`。build、E2E 的長輸出用 `tail` 或 `Select-String` 只留錯誤與摘要。
 - **截圖**：AI 不逐張讀截圖。截圖交給使用者看，用傳檔工具或列出路徑。瀏覽器檢查優先讀頁面文字或用 JS 檢查 DOM；必要的截圖縮小（`scale: 0.5`），只看 1 張代表性的。
 - **改檔**：一律用編輯或寫檔工具，不用 shell 腳本改寫檔案內容。腳本容易弄壞換行與編碼，造成返工。
 - **輸出**：中間階段只講 1～3 句結論。驗收核對表只在最後的報告出現一次。
+
+## 風險等級
+
+風險等級決定 issue-finish 由誰審查。由上往下判斷，符合就停：
+
+1. **低**：所有改動都屬於文件、顯示文字、純樣式或測試。
+2. **高**：改動碰到下列任何一項的程式或設定：
+	- 登入、權限、session、token 驗證。
+	- 密碼、金鑰、加密、個資。
+	- 分享、公開連結、檔案上傳或下載。
+	- 資料庫 migration、批次修改或刪除資料。
+	- 用量上限、計費、金流。
+	- 3 個以上功能模組共用的核心程式、部署設定。
+3. **中**：其他改動，例如一般功能與一般 bug。
+
+不確定屬於中或高時，選高。禁止為了省 token 調低等級。
 
 ## 開始前：確認 repo
 
@@ -100,10 +116,14 @@ effort: medium
 ### 三、審查
 
 8. 審查這次所有變更，包含未 commit 與未追蹤的檔案。完整審查只做一次：
-	1. 依步驟 3 的檔案清單選擇審查方式：
-		- **主對話審查**：所有改動都屬於文件、顯示文字、純樣式或測試時使用。用 `workflow-core:code-review`（Antigravity 為 `code-review`）skill 審查，不派 subagent。告訴它：測試與檢查已在步驟 4 處理，不要詢問或重跑驗證指令。
-		- **獨立審查**：其他情況一律使用。派 1 個 `workflow-core:code-reviewer`（Antigravity 為 `code-reviewer`）subagent。必須開新的 subagent，禁止用 `fork`，因為 fork 會帶入這個對話寫程式時的思路。
-		- 應該用獨立審查，但環境不能派 subagent 或沒有安裝這個 reviewer：改用主對話審查，並在審查紀錄註明「非獨立審查」與原因。
+	1. 決定風險等級，再依等級選擇審查方式：
+		- 讀驗證紀錄檔的 `risk` 與 `risk-reason`。指紋不同時仍要讀這兩欄。
+		- 看實際 diff，依「風險等級」重新判斷一次。只能調高，不能調低：命中紀錄沒列出的高風險條件時，升為高並告訴使用者原因；原本是低，但實際改到程式邏輯時，至少升為中。
+		- 紀錄標明「使用者指定」時沿用該等級，但上一條的升級規則仍然有效。使用者在這次對話指定審查方式時，以使用者為準。
+		- 沒有紀錄檔或沒有 `risk` 欄位（例如用舊版 issue-start）：直接依實際 diff 判斷。
+		- **高：獨立審查**。派 1 個 `workflow-core:code-reviewer`（Antigravity 為 `code-reviewer`）subagent。必須開新的 subagent，禁止用 `fork`，因為 fork 會帶入這個對話寫程式時的思路。
+		- **中、低：主對話審查**。用 `workflow-core:code-review`（Antigravity 為 `code-review`）skill 審查，不派 subagent。告訴它：測試與檢查已在步驟 4 處理，不要詢問或重跑驗證指令。
+		- 等級為高，但環境不能派 subagent 或沒有安裝這個 reviewer：改用主對話審查，並在審查紀錄註明「非獨立審查」與原因。
 	2. 獨立審查時，在 prompt 提供下列內容。只給事實，不寫「我認為沒問題」這類結論，也不說明實作時的取捨：
 		- repo 根目錄的絕對路徑、issue 編號與驗收條件。
 		- 審查範圍：先執行 `git merge-base <預設分支> HEAD` 取得基準 commit，再請 reviewer 執行 `git diff <基準 commit>`，這個 diff 涵蓋已 commit 與未 commit 的改動。未追蹤的檔案不在 diff 內，另外列出路徑。與這張 issue 無關的檔案，列為排除。
@@ -128,6 +148,7 @@ effort: medium
 		```
 		## 審查紀錄（由 AI 產生）
 
+		- 風險等級：<高／中／低，命中的條件與原因；有調高時寫出原等級>
 		- 審查方式：<獨立審查（code-reviewer）／主對話審查／非獨立審查，原因>
 		- 範圍：<檔案數與主要模組>
 		- 發現：CRITICAL <n>、HIGH <n>、MEDIUM <n>、LOW <n>
@@ -153,7 +174,7 @@ effort: medium
 	- 標題：與 commit 摘要相同。若沒有新 commit，用這次改動的摘要，格式相同。
 	- 內容：改動摘要、驗收條件核對清單（含每條的證據）、測試結果、畫面驗收結果、審查摘要、需要人工確認的項目，最後一行寫 `Closes #$ARGUMENTS`。issue 在另一個 repo 時寫 `Closes <owner>/<repo>#$ARGUMENTS`。
 	- 測試結果要寫出每項的來源：沿用 issue-start 的結果（程式碼未變動）、本次重跑，或交給 pre-push hook。
-	- 審查摘要只寫一行：審查方式、各等級數量、未處理的數量，並註明「細節見本 PR 的 Review」。
+	- 審查摘要只寫一行：風險等級、審查方式、各等級數量、未處理的數量，並註明「細節見本 PR 的 Review」。
 	- 用寫檔工具把 PR 內容直接寫到 `$(git rev-parse --git-dir)/dev-buddy/pr-<編號>.md`（資料夾不存在就先建立）。不要先在對話中貼一次完整內容再寫檔。
 11. 一次給使用者看：要 stage 的檔案、commit message、PR 標題、PR 內容檔與審查紀錄檔的路徑、PR 內容的 3 行重點，以及審查紀錄的 3 行重點。說明審查紀錄會以 Review 貼到 PR。不在對話中重貼這兩個檔案的完整內容。等使用者確認，確認前不得 commit 或 push。若使用者要修改內容，直接編輯對應的檔案。
 12. 使用者確認後，依序執行下列步驟。`git add`、`git commit`、`git push` 每個指令單獨執行，禁止用 `&&`、`;` 或換行串在同一次執行，因為 hook 要逐一檢查；唯讀指令不受這條限制。
