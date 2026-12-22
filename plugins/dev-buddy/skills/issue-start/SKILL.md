@@ -24,6 +24,22 @@ effort: high
 - **改檔**：一律用編輯或寫檔工具，不用 shell 腳本改寫檔案內容。腳本容易弄壞換行與編碼，造成返工。
 - **輸出**：中間階段只講 1～3 句結論。驗收核對表只在最後的報告出現一次。
 
+## 風險等級
+
+風險等級決定 issue-finish 由誰審查。由上往下判斷，符合就停：
+
+1. **低**：所有改動都屬於文件、顯示文字、純樣式或測試。
+2. **高**：改動碰到下列任何一項的程式或設定：
+	- 登入、權限、session、token 驗證。
+	- 密碼、金鑰、加密、個資。
+	- 分享、公開連結、檔案上傳或下載。
+	- 資料庫 migration、批次修改或刪除資料。
+	- 用量上限、計費、金流。
+	- 3 個以上功能模組共用的核心程式、部署設定。
+3. **中**：其他改動，例如一般功能與一般 bug。
+
+不確定屬於中或高時，選高。禁止為了省 token 調低等級。
+
 ## 開始前：確認 repo
 
 1. 執行 `git rev-parse --show-toplevel`。
@@ -58,6 +74,7 @@ effort: high
 		- `E2E`：寫 Playwright 測試。適用會影響畫面或使用者操作流程的條件。測試在驗收點截圖，作為 issue-finish 的畫面證據。
 		- `單元／整合`：寫單元或整合測試。適用後端邏輯、API、資料處理。
 		- `人工`：只能人工確認，例如視覺感受、第三方服務。必須寫出人工確認的步驟。
+	- **風險等級**：依「風險等級」判斷，寫出等級、命中的條件與原因，並說明 issue-finish 的審查方式（高：派獨立 reviewer；中、低：主對話審查）。使用者可以在確認計畫時改等級。
 	- 要新增的測試檔路徑，沿用專案既有的資料夾與命名方式。
 	- 會用到假資料、mock 或寫死值的地方。若有，說明原因與之後如何換成真實作。
 	- 若專案沒有對應的測試工具：該條改列為 `人工`，並在計畫中詢問使用者是否要導入。不得自行安裝測試框架。
@@ -115,7 +132,7 @@ effort: high
 		- 已啟用的 pre-push hook 會跑的項目：這裡不跑，交給 issue-finish 的 push。
 		- 其他項目，或 pre-push hook 未啟用：這裡跑一次。
 	- 若某項失敗而修改程式：修完後只重跑失敗的那項與受影響的測試，不再整套重跑。若改動影響 E2E 涵蓋的畫面，重跑那支 spec。
-8. 記錄驗證狀態，讓 issue-finish 判斷要不要重跑測試：
+8. 記錄驗證狀態與風險等級，讓 issue-finish 判斷要不要重跑測試、由誰審查。寫入前先依實際改動重新判斷風險等級：命中計畫沒列出的高風險條件時，改為高並告訴使用者；原本是低，但實際改到程式邏輯時，至少改為中；其他情況沿用計畫確認的等級。
 	1. 在 repo 根目錄執行下列指令，取得工作區指紋。指紋涵蓋已 commit、未 commit 與未追蹤的檔案，但排除 `.claude/`（例如 `launch.json` 的改動不影響程式碼，不應讓測試結果失效）。指令不會修改 git index。
 		```bash
 		tmp="$(mktemp)" && cp "$(git rev-parse --git-path index)" "$tmp" && GIT_INDEX_FILE="$tmp" git add -A -- . ':(exclude).claude' && GIT_INDEX_FILE="$tmp" git write-tree; rm -f "$tmp"
@@ -128,12 +145,14 @@ effort: high
 	3. 寫入驗證紀錄檔 `$(git rev-parse --git-dir)/dev-buddy/issue-<編號>.md`。`<編號>` 只取數字。這個檔案在 `.git` 資料夾內，不會被 commit。內容格式：
 		```
 		fingerprint: <工作區指紋>
+		risk: <high／medium／low>
+		risk-reason: <命中的條件與原因；使用者改過等級時，加註「使用者指定」>
 		checks: <步驟 7 實際跑過且通過的指令，例如 npm run typecheck；交給 pre-push 的項目寫「pre-push：npm run lint、npm test、npm run build」>
 		results: <各項結果，例如 npm test 135 個檔案、688 個測試通過>
 		e2e: <跑過的 spec 路徑>
 		e2e-base-url: <E2E 實際使用的 base URL，例如 http://127.0.0.1:5177；用設定預設值時也寫出>
 		screenshots: <步驟 7.1 複製到 dev-buddy/issue-<編號>/ 的截圖路徑，一行一個>
 		```
-9. 完成後回報：改了哪些檔案、新增哪些測試、測試結果與截圖路徑。截圖用傳檔工具給使用者看，或列出路徑，不讀進上下文。
+9. 完成後回報：改了哪些檔案、新增哪些測試、測試結果、風險等級與截圖路徑。截圖用傳檔工具給使用者看，或列出路徑，不讀進上下文。
 10. 提醒使用者：先自己測試，測完再執行 `/dev-buddy:issue-finish $ARGUMENTS`（Antigravity 為 `/issue-finish $ARGUMENTS`）。若自己測試時改了程式，issue-finish 會偵測到並重跑受影響的測試。
 	- worktree 模式：提醒自己測試時，dev server 的 port 可能被其他 worktree 占用，要改用空著的 port；E2E 若用了非預設 port，一併告知驗證紀錄中的 `e2e-base-url`。
